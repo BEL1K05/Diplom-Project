@@ -1,0 +1,160 @@
+using EnergyMonitoring.Application.DTOs;
+using EnergyMonitoring.Application.Interfaces;
+using EnergyMonitoring.Domain.Enums;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using System.Security.Claims;
+
+namespace EnergyMonitoring.Api.Controllers;
+
+[ApiController]
+[Route("api/auth")]
+public class AuthController : ControllerBase
+{
+    private readonly IAuthService _auth;
+    public AuthController(IAuthService auth) => _auth = auth;
+
+    [HttpPost("register")]
+    public async Task<IActionResult> Register([FromBody] RegisterRequest req)
+    {
+        try { return Ok(await _auth.RegisterAsync(req)); }
+        catch (InvalidOperationException ex) { return Conflict(new { message = ex.Message }); }
+    }
+
+    [HttpPost("login")]
+    public async Task<IActionResult> Login([FromBody] LoginRequest req)
+    {
+        try { return Ok(await _auth.LoginAsync(req)); }
+        catch (UnauthorizedAccessException ex) { return Unauthorized(new { message = ex.Message }); }
+    }
+
+    [HttpGet("me"), Authorize]
+    public async Task<IActionResult> Me() => Ok(await _auth.GetProfileAsync(GetUserId()));
+
+    private Guid GetUserId() => Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+}
+
+[ApiController, Route("api/buildings"), Authorize]
+public class BuildingsController : ControllerBase
+{
+    private readonly IBuildingService _svc;
+    public BuildingsController(IBuildingService svc) => _svc = svc;
+    private Guid UserId => Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    [HttpGet] public async Task<IActionResult> GetAll() => Ok(await _svc.GetAllAsync(UserId));
+    [HttpGet("{id}")] public async Task<IActionResult> GetById(Guid id) { var r = await _svc.GetByIdAsync(id, UserId); return r == null ? NotFound() : Ok(r); }
+    [HttpPost] public async Task<IActionResult> Create([FromBody] CreateBuildingRequest req) => CreatedAtAction(nameof(GetById), new { id = (await _svc.CreateAsync(req, UserId)).Id }, await _svc.CreateAsync(req, UserId));
+    [HttpPut("{id}")] public async Task<IActionResult> Update(Guid id, [FromBody] UpdateBuildingRequest req) { try { return Ok(await _svc.UpdateAsync(id, req, UserId)); } catch (KeyNotFoundException) { return NotFound(); } }
+    [HttpDelete("{id}")] public async Task<IActionResult> Delete(Guid id) { try { await _svc.DeleteAsync(id, UserId); return NoContent(); } catch (KeyNotFoundException) { return NotFound(); } }
+    [HttpGet("{id}/summary")] public async Task<IActionResult> Summary(Guid id) { try { return Ok(await _svc.GetSummaryAsync(id, UserId)); } catch (KeyNotFoundException) { return NotFound(); } }
+}
+
+[ApiController, Route("api"), Authorize]
+public class RoomsController : ControllerBase
+{
+    private readonly IRoomService _svc;
+    public RoomsController(IRoomService svc) => _svc = svc;
+    private Guid UserId => Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    [HttpGet("buildings/{buildingId}/rooms")] public async Task<IActionResult> GetAll(Guid buildingId) => Ok(await _svc.GetByBuildingAsync(buildingId, UserId));
+    [HttpGet("rooms/{id}")] public async Task<IActionResult> GetById(Guid id) { var r = await _svc.GetByIdAsync(id, UserId); return r == null ? NotFound() : Ok(r); }
+    [HttpPost("buildings/{buildingId}/rooms")] public async Task<IActionResult> Create(Guid buildingId, [FromBody] CreateRoomRequest req) => Ok(await _svc.CreateAsync(buildingId, req, UserId));
+    [HttpPut("rooms/{id}")] public async Task<IActionResult> Update(Guid id, [FromBody] CreateRoomRequest req) { try { return Ok(await _svc.UpdateAsync(id, req, UserId)); } catch (KeyNotFoundException) { return NotFound(); } }
+    [HttpDelete("rooms/{id}")] public async Task<IActionResult> Delete(Guid id) { try { await _svc.DeleteAsync(id, UserId); return NoContent(); } catch (KeyNotFoundException) { return NotFound(); } }
+}
+
+[ApiController, Route("api"), Authorize]
+public class DevicesController : ControllerBase
+{
+    private readonly IDeviceService _svc;
+    public DevicesController(IDeviceService svc) => _svc = svc;
+    private Guid UserId => Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    [HttpGet("buildings/{buildingId}/devices")] public async Task<IActionResult> GetAll(Guid buildingId, [FromQuery] int page = 1, [FromQuery] int pageSize = 20, [FromQuery] DeviceCategory? category = null, [FromQuery] DeviceStatus? status = null) => Ok(await _svc.GetByBuildingAsync(buildingId, UserId, page, pageSize, category, status));
+    [HttpGet("devices/{id}")] public async Task<IActionResult> GetById(Guid id) { var r = await _svc.GetByIdAsync(id, UserId); return r == null ? NotFound() : Ok(r); }
+    [HttpPost("buildings/{buildingId}/devices")] public async Task<IActionResult> Create(Guid buildingId, [FromBody] CreateDeviceRequest req) => Ok(await _svc.CreateAsync(buildingId, req, UserId));
+    [HttpPut("devices/{id}")] public async Task<IActionResult> Update(Guid id, [FromBody] UpdateDeviceRequest req) { try { return Ok(await _svc.UpdateAsync(id, req, UserId)); } catch (KeyNotFoundException) { return NotFound(); } }
+    [HttpDelete("devices/{id}")] public async Task<IActionResult> Delete(Guid id) { try { await _svc.DeleteAsync(id, UserId); return NoContent(); } catch (KeyNotFoundException) { return NotFound(); } }
+    [HttpPatch("devices/{id}/status")] public async Task<IActionResult> UpdateStatus(Guid id, [FromBody] DeviceStatus status) { try { return Ok(await _svc.UpdateStatusAsync(id, status, UserId)); } catch (KeyNotFoundException) { return NotFound(); } }
+}
+
+[ApiController, Route("api"), Authorize]
+public class SensorsController : ControllerBase
+{
+    private readonly ISensorService _svc;
+    public SensorsController(ISensorService svc) => _svc = svc;
+    private Guid UserId => Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    [HttpPost("devices/{deviceId}/sensor/connect")] public async Task<IActionResult> Connect(Guid deviceId, [FromBody] ConnectSensorRequest req) { try { return Ok(await _svc.ConnectAsync(deviceId, req, UserId)); } catch (KeyNotFoundException) { return NotFound(); } }
+    [HttpPost("devices/{deviceId}/sensor/disconnect")] public async Task<IActionResult> Disconnect(Guid deviceId) { try { await _svc.DisconnectAsync(deviceId, UserId); return NoContent(); } catch (KeyNotFoundException) { return NotFound(); } }
+    [HttpGet("devices/{deviceId}/sensor")] public async Task<IActionResult> GetByDevice(Guid deviceId) { var r = await _svc.GetByDeviceAsync(deviceId, UserId); return r == null ? NotFound() : Ok(r); }
+    [HttpGet("sensors/{id}")] public async Task<IActionResult> GetById(Guid id) { var r = await _svc.GetByIdAsync(id); return r == null ? NotFound() : Ok(r); }
+}
+
+[ApiController, Route("api/readings"), Authorize]
+public class EnergyReadingsController : ControllerBase
+{
+    private readonly IEnergyReadingService _svc;
+    public EnergyReadingsController(IEnergyReadingService svc) => _svc = svc;
+    private Guid UserId => Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    [HttpGet] public async Task<IActionResult> Get([FromQuery] ReadingsQueryDto q) => Ok(await _svc.GetReadingsAsync(q, UserId));
+    [HttpGet("latest")] public async Task<IActionResult> Latest() => Ok(await _svc.GetLatestAsync(UserId));
+    [HttpGet("live/{buildingId}")] public async Task<IActionResult> Live(Guid buildingId) => Ok(await _svc.GetLiveAsync(buildingId, UserId));
+    [HttpGet("aggregated")] public async Task<IActionResult> Aggregated([FromQuery] ReadingsQueryDto q) => Ok(await _svc.GetAggregatedAsync(q, UserId));
+}
+
+[ApiController, Route("api/analytics"), Authorize]
+public class AnalyticsController : ControllerBase
+{
+    private readonly IAnalyticsService _svc;
+    public AnalyticsController(IAnalyticsService svc) => _svc = svc;
+    private Guid UserId => Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    [HttpGet("dashboard")] public async Task<IActionResult> Dashboard() => Ok(await _svc.GetDashboardAsync(UserId));
+    [HttpGet("buildings/{buildingId}")] public async Task<IActionResult> Building(Guid buildingId, [FromQuery] DateTime? from, [FromQuery] DateTime? to) => Ok(await _svc.GetBuildingAnalyticsAsync(buildingId, UserId, from, to));
+    [HttpGet("top-devices")] public async Task<IActionResult> TopDevices([FromQuery] int count = 10) => Ok(await _svc.GetTopDevicesAsync(UserId, count));
+    [HttpGet("consumption-by-category")] public async Task<IActionResult> ByCategory([FromQuery] DateTime? from, [FromQuery] DateTime? to) => Ok(await _svc.GetConsumptionByCategoryAsync(UserId, from, to));
+    [HttpGet("peak-hours")] public async Task<IActionResult> PeakHours([FromQuery] Guid? buildingId) => Ok(await _svc.GetPeakHoursAsync(UserId, buildingId));
+    [HttpGet("recommendations")] public async Task<IActionResult> Recommendations() => Ok(await _svc.GetRecommendationsAsync(UserId));
+}
+
+[ApiController, Route("api/alerts"), Authorize]
+public class AlertsController : ControllerBase
+{
+    private readonly IAlertService _svc;
+    public AlertsController(IAlertService svc) => _svc = svc;
+    private Guid UserId => Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    [HttpGet] public async Task<IActionResult> Get([FromQuery] int page = 1, [FromQuery] int pageSize = 20, [FromQuery] AlertSeverity? severity = null, [FromQuery] bool? isRead = null) => Ok(await _svc.GetAlertsAsync(UserId, page, pageSize, severity, isRead));
+    [HttpGet("unread-count")] public async Task<IActionResult> UnreadCount() => Ok(new { count = await _svc.GetUnreadCountAsync(UserId) });
+    [HttpPatch("{id}/read")] public async Task<IActionResult> MarkRead(Guid id) { try { await _svc.MarkAsReadAsync(id, UserId); return NoContent(); } catch (KeyNotFoundException) { return NotFound(); } }
+    [HttpPatch("{id}/resolve")] public async Task<IActionResult> Resolve(Guid id) { try { await _svc.ResolveAsync(id, UserId); return NoContent(); } catch (KeyNotFoundException) { return NotFound(); } }
+    [HttpDelete("{id}")] public async Task<IActionResult> Delete(Guid id) { try { await _svc.DeleteAsync(id, UserId); return NoContent(); } catch (KeyNotFoundException) { return NotFound(); } }
+}
+
+[ApiController, Route("api/reports"), Authorize]
+public class ReportsController : ControllerBase
+{
+    private readonly IReportService _svc;
+    public ReportsController(IReportService svc) => _svc = svc;
+    private Guid UserId => Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
+    [HttpPost("generate")] public async Task<IActionResult> Generate([FromBody] ReportRequestDto req) => Ok(await _svc.GenerateAsync(req, UserId));
+    [HttpGet] public async Task<IActionResult> GetAll() => Ok(await _svc.GetAllAsync(UserId));
+    [HttpGet("{id}")] public async Task<IActionResult> GetById(Guid id) { var r = await _svc.GetByIdAsync(id, UserId); return r == null ? NotFound() : Ok(r); }
+    [HttpGet("{id}/download")] public async Task<IActionResult> Download(Guid id) { try { var (bytes, ct, fn) = await _svc.DownloadAsync(id, UserId); return File(bytes, ct, fn); } catch (KeyNotFoundException) { return NotFound(); } }
+    [HttpDelete("{id}")] public async Task<IActionResult> Delete(Guid id) { try { await _svc.DeleteAsync(id, UserId); return NoContent(); } catch (KeyNotFoundException) { return NotFound(); } }
+}
+
+[ApiController, Route("api/admin"), Authorize(Roles = "Admin")]
+public class AdminController : ControllerBase
+{
+    private readonly IAdminService _svc;
+    public AdminController(IAdminService svc) => _svc = svc;
+
+    [HttpGet("users")] public async Task<IActionResult> GetUsers() => Ok(await _svc.GetUsersAsync());
+    [HttpGet("system-summary")] public async Task<IActionResult> SystemSummary() => Ok(await _svc.GetSystemSummaryAsync());
+    [HttpGet("global-consumption")] public async Task<IActionResult> GlobalConsumption([FromQuery] DateTime? from, [FromQuery] DateTime? to) => Ok(await _svc.GetGlobalConsumptionAsync(from, to));
+    [HttpPatch("users/{id}/status")] public async Task<IActionResult> SetStatus(Guid id, [FromBody] bool isActive) { try { await _svc.SetUserStatusAsync(id, isActive); return NoContent(); } catch (KeyNotFoundException) { return NotFound(); } }
+}
